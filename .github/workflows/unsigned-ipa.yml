@@ -2,27 +2,61 @@ name: Build unsigned IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, iphone16e-port]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Archive app without signing
+
+      - name: Select newest Xcode
         run: |
-          xcodebuild -project Terminus.xcodeproj -scheme Terminus -configuration Release \
-            -sdk iphoneos -archivePath "$RUNNER_TEMP/Terminus.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO archive
-      - name: Package IPA
+          ls -d /Applications/Xcode*.app
+          XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
+
+      - name: Static audit
+        run: python3 tests/audit_static.py
+
+      - name: Build unsigned arm64e app
         run: |
-          mkdir -p "$RUNNER_TEMP/Payload"
-          cp -R "$RUNNER_TEMP/Terminus.xcarchive/Products/Applications/Terminus.app" "$RUNNER_TEMP/Payload/"
-          cd "$RUNNER_TEMP"
-          /usr/bin/zip -qr Terminus-unsigned.ipa Payload
+          set -o pipefail
+          xcodebuild \
+            -project Terminus.xcodeproj \
+            -target Terminus \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            ARCHS=arm64e \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build.log
+          ls -la build/Release-iphoneos/
+          file build/Release-iphoneos/Terminus.app/Terminus
+          otool -hv build/Release-iphoneos/Terminus.app/Terminus | head -5
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/Terminus.app Payload/
+          zip -qry Terminus-unsigned.ipa Payload
+          ls -la Terminus-unsigned.ipa
+          shasum -a 256 Terminus-unsigned.ipa
+
       - uses: actions/upload-artifact@v4
         with:
           name: Terminus-unsigned-ipa
-          path: ${{ runner.temp }}/Terminus-unsigned.ipa
+          path: |
+            Terminus-unsigned.ipa
+            build.log
+          if-no-files-found: error
