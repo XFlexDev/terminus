@@ -1,0 +1,45 @@
+workflows:
+  terminus-unsigned:
+    name: Terminus unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: iphone16e-port
+          include: true
+    scripts:
+      - name: Static audit
+        script: python3 tests/audit_static.py
+      - name: Build unsigned arm64e app
+        script: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild \
+            -project Terminus.xcodeproj \
+            -target Terminus \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            ARCHS=arm64e \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build.log
+          ls -la build/Release-iphoneos/
+          file build/Release-iphoneos/Terminus.app/Terminus
+      - name: Package unsigned IPA
+        script: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/Terminus.app Payload/
+          zip -qry Terminus-unsigned.ipa Payload
+          ls -la Terminus-unsigned.ipa
+          shasum -a 256 Terminus-unsigned.ipa
+    artifacts:
+      - Terminus-unsigned.ipa
+      - build.log
